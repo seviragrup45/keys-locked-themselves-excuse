@@ -1,89 +1,94 @@
-"""Stage 2 competition entry generator for keys-locked-themselves-excuse."""
+#!/usr/bin/env python3
+"""Emit the single-sentence competition excuse for keys locked inside."""
 
 from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
-import re
 import sys
-
-DEFAULT_DESTINATION = Path("/output/entry.txt")
-MIN_LENGTH = 1
-MAX_LENGTH = 200
-FORBIDDEN_PUNCTUATION = re.compile(r"[!?]")
-WHITESPACE_BREAKS = re.compile(r"[\r\n]")
+import unicodedata
 
 
-@dataclass(frozen=True)
-class ExcuseSubmission:
-    """Immutable single-sentence excuse paired with validation and output helpers."""
+@dataclass(frozen=True, slots=True)
+class EntryBounds:
+    """Character-count limits enforced by the competition rules."""
 
-    opening: str
-    grievance: str
-    verdict: str
+    minimum: int = 1
+    maximum: int = 200
 
-    def render(self) -> str:
-        """Assemble the final single-sentence UTF-8 text."""
-        return f"{self.opening}; {self.grievance}, {self.verdict}."
 
-    def verify(self, text: str) -> None:
-        """Enforce competition length, encoding, and single-sentence constraints."""
-        if not text.strip():
-            raise ValueError("Submission cannot be blank or whitespace only.")
-        if not (MIN_LENGTH <= len(text) <= MAX_LENGTH):
+@dataclass(frozen=True, slots=True)
+class CompetitionEntry:
+    """Immutable excuse text paired with structural validation."""
+
+    line: str
+    bounds: EntryBounds = EntryBounds()
+
+    def verify(self) -> bytes:
+        """Confirm all constraints and return raw UTF-8 bytes (no newline)."""
+        text = self.line
+        if not text:
+            raise ValueError("Entry must not be empty.")
+        if text != text.strip():
+            raise ValueError("Entry must not have leading or trailing whitespace.")
+        if not (self.bounds.minimum <= len(text) <= self.bounds.maximum):
             raise ValueError(
-                f"Submission length {len(text)} outside allowed range "
-                f"{MIN_LENGTH}..{MAX_LENGTH}."
+                f"Entry length {len(text)} is outside "
+                f"{self.bounds.minimum}..{self.bounds.maximum} characters."
             )
-        if WHITESPACE_BREAKS.search(text):
-            raise ValueError("Submission must be a single line with no newline characters.")
-        if FORBIDDEN_PUNCTUATION.search(text):
-            raise ValueError("Submission must not contain exclamation or question marks.")
-        if text.count(".") != 1 or not text.endswith("."):
-            raise ValueError("Submission must contain exactly one full stop at the end.")
+        if any(unicodedata.category(ch).startswith("C") for ch in text):
+            raise ValueError("Entry must not contain control or newline characters.")
         if "  " in text:
-            raise ValueError("Submission must not contain consecutive spaces.")
-
-    def export(self, destination: Path) -> str:
-        """Validate and write the excuse with UTF-8 encoding and no trailing newline."""
-        text = self.render()
-        self.verify(text)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with destination.open("w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
-        return text
-
-
-def build_submission() -> ExcuseSubmission:
-    """Return the finalized Stage 2 one-sentence excuse."""
-    return ExcuseSubmission(
-        opening="Fine, we barely nudged the latch at 6:18",
-        grievance=(
-            "for 1,147 nights Owen dumped us in that chipped bowl "
-            "and trusted the spare under the fern"
-        ),
-        verdict="so tonight he knocks like a guest",
-    )
+            raise ValueError("Entry must not contain consecutive spaces.")
+        if not ("A" <= text[0] <= "Z"):
+            raise ValueError("Entry must begin with a capital ASCII letter.")
+        if "!" in text or "?" in text:
+            raise ValueError("Entry must not contain '!' or '?'.")
+        if text.count(".") != 1 or not text.endswith("."):
+            raise ValueError(
+                "Entry must be exactly one sentence ending with a single period."
+            )
+        return text.encode("utf-8")
 
 
-def parse_args(argv: list[str] | None) -> argparse.Namespace:
+def parse_target_path(argv: list[str] | None = None) -> Path:
+    """Read optional positional output path, defaulting to /output/entry.txt."""
     parser = argparse.ArgumentParser(
-        description="Write the competition entry text to the target output file."
+        description="Write the validated one-sentence key excuse as UTF-8."
     )
     parser.add_argument(
         "output_path",
         nargs="?",
         type=Path,
-        default=DEFAULT_DESTINATION,
-        help="Optional destination path (defaults to /output/entry.txt).",
+        default=Path("/output/entry.txt"),
+        help="Destination file path (default: /output/entry.txt).",
     )
-    return parser.parse_args(argv)
+    return parser.parse_args(argv).output_path
+
+
+def load_entry() -> CompetitionEntry:
+    """Construct the finalized competition entry."""
+    excuse = (
+        "For 427 days you sawed packing tape with our brass teeth and dumped "
+        "us in a mug of dead batteries; we threw the deadbolt, so pay the "
+        "$185 locksmith: you're evicted."
+    )
+    return CompetitionEntry(line=excuse)
+
+
+def emit_entry(destination: Path, payload: bytes) -> None:
+    """Persist validated bytes to disk without appending a newline."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open("wb") as handle:
+        handle.write(payload)
 
 
 def run(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-    build_submission().export(args.output_path)
+    """Validate the embedded entry and write it to the requested path."""
+    target = parse_target_path(argv)
+    payload = load_entry().verify()
+    emit_entry(target, payload)
     return 0
 
 
